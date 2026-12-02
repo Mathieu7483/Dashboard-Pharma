@@ -45,8 +45,11 @@ class ChatBotEngine:
         clean_text = user_text.lower().strip()
 
         # Security: block basic SQL injection patterns
-        if re.search(r"[;'\"\\]|--|\b(drop|truncate|delete|insert)\b", clean_text):
-            return {"intent": "unknown", "reply": "Requête non valide pour des raisons de sécurité."}
+        # Validation d'entrée : longueur maximale et caractères de contrôle.
+        # Les apostrophes sont normales en français ("l'aspirine") : la protection contre
+        # l'injection SQL repose sur les requêtes paramétrées de SQLAlchemy.
+        if len(user_text) > 500 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", user_text):
+            return {"intent": "unknown", "reply": "Requête non valide."}
 
         # 1. Profile / Identity check
         profile_triggers = ["qui suis je", "qui suis-je", "mon profil", "c'est qui"]
@@ -149,8 +152,56 @@ class ChatBotEngine:
     # INTENT HANDLERS (Outputs in French)
     # =========================================================================
 
+    # Libellés des niveaux ANSM (codes du thésaurus) et ordre de gravité
+    _ANSM_LEVELS = {
+        "CI": "Contre-indication",
+        "ASDEC": "Association déconseillée",
+        "PE": "Précaution d'emploi",
+        "APEC": "À prendre en compte",
+    }
+    _SEVERITY_STYLE = {
+        "critical": ("🛑", "CRITIQUE"), "high": ("🔴", "ÉLEVÉE"),
+        "moderate": ("🟠", "MODÉRÉE"), "low": ("⚠️", "FAIBLE"),
+    }
+    _SEVERITY_RANK = {"low": 1, "moderate": 2, "high": 3, "critical": 4}
+    _MAX_DETAILED = 3        # interactions détaillées par paire ; les autres sont résumées
+
+    @staticmethod
+    def _clean(text) -> str:
+        return " ".join(str(text).split()) if text else ""
+
+    def _format_interaction(self, it: dict) -> list:
+        """Une interaction -> lignes de texte (niveau, mécanisme, conduite à tenir, origine)."""
+        sev = str(it.get("severity") or "moderate").lower()
+        emoji, sev_label = self._SEVERITY_STYLE.get(sev, ("⚠️", sev.upper()))
+
+        codes = [c for c in str(it.get("ansm_codes") or "").split(";") if c]
+        levels = " / ".join(self._ANSM_LEVELS.get(c, c) for c in codes)
+
+        head = f"{emoji} Gravité {sev_label}"
+        if levels:
+            head += f" — {levels}"
+        lines = [head]
+
+        mechanism = self._clean(it.get("mechanism"))
+        conduct = self._clean(it.get("conduct"))
+        if mechanism or conduct:
+            if mechanism:
+                lines.append(f"   Mécanisme : {mechanism}")
+            if conduct:
+                lines.append(f"   Conduite à tenir : {conduct}")
+        else:
+            lines.append(f"   {self._clean(it.get('description')) or 'Pas de description disponible.'}")
+
+        via = it.get("via")
+        if via == "surdosage":
+            lines.append("   Origine : même substance dans les deux produits")
+        elif via:
+            lines.append(f"   Origine : {via}")
+        return lines
+
     def _handle_interaction_check(self, entity_list: list) -> str:
-        """Vérifie les interactions entre produits en utilisant utils.checker."""
+        """Vérifie les interactions entre produits (Facade : stock + thésaurus ANSM)."""
         if len(entity_list) < 2:
             return (
                 "Veuillez mentionner au moins DEUX produits pour vérifier leur compatibilité.\n\n"
@@ -159,52 +210,71 @@ class ChatBotEngine:
                 "   - 'Doliprane avec Advil danger ?'"
             )
 
+        def source_of(it: dict) -> str:
+            """Origine réelle d'une interaction : seules celles qui portent des codes
+            ANSM viennent du thésaurus ; les autres viennent de la base interne."""
+            if it.get("via") == "surdosage":
+                return ""
+            if it.get("ansm_codes"):
+                return "thésaurus ANSM (sept. 2023)"
+            return "base interne de la pharmacie (hors thésaurus ANSM)"
+
         conflicts = []
-        # Analyse toutes les paires d'entités extraites
         for i in range(len(entity_list)):
             for j in range(i + 1, len(entity_list)):
-                prod_a = entity_list[i]
-                prod_b = entity_list[j]
-                
-                # Appel direct du checker robuste
+                prod_a, prod_b = entity_list[i], entity_list[j]
                 result = self.facade.check_drug_interaction(prod_a, prod_b)
                 if result and result.get("has_interaction"):
-                    conflicts.append({
-                        "result": result,
-                        "name_a": prod_a,
-                        "name_b": prod_b
-                    })
+                    items = result.get("interactions") or [result]   # compat ancien format
+                    conflicts.append((prod_a, prod_b, items))
 
         if not conflicts:
             return (
-                "✅ Aucune interaction connue détectée.\n\n"
+                "Aucune interaction référencée dans les bases disponibles "
+                "(thésaurus ANSM de septembre 2023 et base interne).\n\n"
                 f"Produits analysés : {' + '.join(entity_list)}\n\n"
-                "⚠️ Toujours consulter un pharmacien ou la base Vidal."
+                "⚠️ L'absence de ligne ne prouve pas l'absence de risque : "
+                "consultez le RCP (rubrique 4.5) ou un pharmacien."
             )
 
-        severity_emoji = {
-            "low": "⚠️", "faible": "⚠️",
-            "moderate": "🟠", "moyen": "🟠", "moyenne": "🟠",
-            "high": "🔴", "grave": "🔴", "haute": "🔴",
-            "critical": "🛑", "critique": "🛑"
-        }
+        rank = lambda it: self._SEVERITY_RANK.get(str(it.get("severity", "")).lower(), 0)
+        conflicts.sort(key=lambda c: max(rank(it) for it in c[2]), reverse=True)
 
-        output = ["🚨 ALERTE INTERACTION MÉDICAMENTEUSE\n", f"Analyse pour : {' + '.join(entity_list)}\n"]
-        for c in conflicts:
-            res = c["result"]
-            sev = str(res.get("severity", "moderate")).lower()
-            emoji = severity_emoji.get(sev, "⚠️")
-            
-            ing_a = res.get("substance_a", c["name_a"])
-            ing_b = res.get("substance_b", c["name_b"])
+        output = ["🚨 INTERACTIONS MÉDICAMENTEUSES\n", f"Analyse pour : {' + '.join(entity_list)}\n"]
+        for prod_a, prod_b, items in conflicts:
+            items = sorted(items, key=rank, reverse=True)
+            sub_a = items[0].get("substance_a", prod_a)
+            sub_b = items[0].get("substance_b", prod_b)
+            output.append(f"━━ {prod_a} ({sub_a}) + {prod_b} ({sub_b}) — {len(items)} interaction(s)")
 
-            output += [
-                f"{emoji} {c['name_a']} ({ing_a}) + {c['name_b']} ({ing_b})",
-                f"Sévérité : {sev.upper()}",
-                f"Détails : {res.get('description', 'Pas de description disponible.')}",
-                "---\n"
-            ]
-        output.append("⚠️ IMPORTANT : Avis médical requis avant délivrance.")
+            for it in items[:self._MAX_DETAILED]:
+                output += self._format_interaction(it)
+                src = source_of(it)
+                if src:
+                    output.append(f"   Source : {src}")
+                output.append("")
+
+            rest = items[self._MAX_DETAILED:]
+            if rest:
+                output.append(f"+ {len(rest)} autre(s) interaction(s) moins grave(s) :")
+                for it in rest:
+                    emoji, label = self._SEVERITY_STYLE.get(str(it.get("severity", "")).lower(), ("⚠️", "?"))
+                    codes = " / ".join(
+                        self._ANSM_LEVELS.get(c, c)
+                        for c in str(it.get("ansm_codes") or "").split(";") if c
+                    )
+                    src = "ANSM" if it.get("ansm_codes") else "base interne"
+                    output.append(
+                        f"   {emoji} {label}{' — ' + codes if codes else ''} "
+                        f"({it.get('via') or 'directe'}, {src})"
+                    )
+                output.append("")
+
+        output += [
+            "Sources : indiquées pour chaque interaction "
+            "(thésaurus ANSM de septembre 2023, dernière version publiée, ou base interne).",
+            "⚠️ IMPORTANT : avis médical requis avant délivrance. Le RCP du produit fait foi.",
+        ]
         return "\n".join(output)
 
     def _handle_stock_query(self, entities: list) -> str:
