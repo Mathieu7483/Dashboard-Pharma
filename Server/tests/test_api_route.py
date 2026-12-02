@@ -10,6 +10,7 @@ from flask_jwt_extended import create_access_token
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from app import create_app
+from config import TestingConfig
 from database.data_manager import db
 from services.facade import FacadeService
 
@@ -17,16 +18,22 @@ class TestCompletePharmaAPI(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.app = create_app()
-        cls.app.config.update({
-            'TESTING': True,
-            'SQLALCHEMY_DATABASE_URI': 'sqlite:///:memory:',
-            'SQLALCHEMY_TRACK_MODIFICATIONS': False
-        })
+        # IMPORTANT : la config de test doit être passée À create_app(). Avec Flask-SQLAlchemy 3.x,
+        # le moteur de base est créé pendant create_app() ; modifier app.config après coup
+        # n'a aucun effet et les tests tourneraient sur la base de développement.
+        cls.app = create_app(TestingConfig)
         cls.client = cls.app.test_client()
         cls.facade = FacadeService()
         cls.ctx = cls.app.app_context()
         cls.ctx.push()
+
+        # GARDE-FOU : ces tests suppriment des données (DELETE, drop_all).
+        # On refuse de continuer si la base n'est pas une base en mémoire.
+        if ':memory:' not in str(db.engine.url):
+            url = str(db.engine.url)
+            cls.ctx.pop()
+            raise RuntimeError(f"Base non isolée ({url}) : tests arrêtés par sécurité.")
+
         db.create_all()
 
         # Création des utilisateurs de référence avec noms uniques
@@ -42,7 +49,8 @@ class TestCompletePharmaAPI(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         db.session.remove()
-        db.drop_all()
+        if ':memory:' in str(db.engine.url):      # jamais de drop_all sur une base fichier
+            db.drop_all()
         db.engine.dispose()
         cls.ctx.pop()
 
@@ -60,6 +68,10 @@ class TestCompletePharmaAPI(unittest.TestCase):
         self.t_client = self.facade.create_client("Jean", "Dupont", f"c_{u}@t.fr", "01", "Paris", str(self.admin.id))
         self.t_doctor = self.facade.create_doctor("Dr", "House", f"d_{u}@t.fr", "Lille", "Gén", "06", str(self.admin.id))
         self.t_prod = self.facade.create_product(f"Doliprane_{u}", "P", "500", 100, 5.0, False, str(self.admin.id))
+
+    def test_00_database_is_isolated(self):
+        """Les tests ne tournent jamais sur la base de développement."""
+        self.assertIn(':memory:', str(db.engine.url))
 
     # --- SECTION 1: USERS (8) ---
     def test_01_login(self):
@@ -110,13 +122,13 @@ class TestCompletePharmaAPI(unittest.TestCase):
             "price": 4.99,
             "is_prescription_only": False
         }
-        
+
         res = self.client.post('/products/', json=payload, headers=self.admin_headers)
-        
+
         if res.status_code == 400:
             print(f"\n[DEBUG FAIL 10] Payload envoyé: {payload}")
             print(f"[DEBUG FAIL 10] Réponse API: {res.get_json()}")
-            
+
         self.assertEqual(res.status_code, 201)
 
     def test_11_rbac_prod(self):
