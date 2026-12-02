@@ -29,11 +29,18 @@ COMMON_SALTS = [
     r'\bbromhydrate de\b', r'\bchlorhydrate de\b', r'\bsulfate de\b',
     r'\bmaleate de\b', r'\bdihydrate\b', r'\bphosphate de\b',
     r'\bmesilate de\b', r'\btartrate de\b', r'\bacetate de\b',
+    r'\benantate de\b', r'\bpropionate de\b', r'\bvalerate de\b',
+    r'\bcypionate de\b', r'\bundecanoate de\b', r'\bbenzoate de\b',
+    r'\bsuccinate de\b', r'\bfumarate de\b',
 ]
 
 # Noms usuels -> libellé employé par le thésaurus ANSM
 SUBSTANCE_ALIASES = {
     "aspirine": "acide acetylsalicylique",
+    "vitamine k": "phytomenadione",
+    "aspirine": "acide acetylsalicylique",
+    "acetylsalicylate de dl-lysine": "acide acetylsalicylique",
+    "acetylsalicylate de lysine": "acide acetylsalicylique",
     "vitamine k": "phytomenadione",
 }
 
@@ -61,6 +68,11 @@ def _clean_substance_name(substance: str) -> str:
     cleaned = re.sub(r'\s+', ' ', cleaned).strip()
     return cleaned or text.strip()
 
+def _active_moiety(substance: str) -> str:
+    """Substance de base pour comparer deux produits (ester/sel retiré) :
+    'énantate de testostérone' et 'testostérone' -> 'testosterone'."""
+    base = _norm(SUBSTANCE_ALIASES.get(_norm(substance), substance))
+    return _norm(_clean_substance_name(base))
 
 def _split_ingredients(raw_str: str) -> list:
     """Découpe les chaînes multi-composants (ex: 'paracétamol / codéine')."""
@@ -472,28 +484,32 @@ class FacadeService:
 
     # --- INTERACTIONS ---
 
+    # False = seules les interactions du thésaurus ANSM sont utilisées.
+    # True  = on ajoute aussi la table curatée interne (InteractionModel).
+    USE_INTERNAL_INTERACTIONS = False
+
     def get_interactions(self, ingredient_a: str, ingredient_b: str) -> list:
         """
         Toutes les interactions connues entre deux termes (substances OU classes),
-        en MATCH EXACT sur le nom normalisé (plus de ilike '%x%' : 'fer' ne matche
-        plus 'deferasirox'). Curated (InteractionModel) d'abord, puis thésaurus ANSM.
+        en match exact sur le nom normalisé. Thésaurus ANSM par défaut ;
+        la table interne n'est lue que si USE_INTERNAL_INTERACTIONS est True.
         """
         norm_a, norm_b = _norm(ingredient_a), _norm(ingredient_b)
-        if not norm_a or not norm_b:
-            return []
-        if norm_a == norm_b:
+        if not norm_a or not norm_b or norm_a == norm_b:
             return []
 
-        results = list(db.session.execute(
-            db.select(InteractionModel).where(
-                or_(
-                    and_(func.lower(InteractionModel.ingredient_a) == norm_a,
-                         func.lower(InteractionModel.ingredient_b) == norm_b),
-                    and_(func.lower(InteractionModel.ingredient_a) == norm_b,
-                         func.lower(InteractionModel.ingredient_b) == norm_a),
+        results = []
+        if self.USE_INTERNAL_INTERACTIONS:
+            results += db.session.execute(
+                db.select(InteractionModel).where(
+                    or_(
+                        and_(func.lower(InteractionModel.ingredient_a) == norm_a,
+                             func.lower(InteractionModel.ingredient_b) == norm_b),
+                        and_(func.lower(InteractionModel.ingredient_a) == norm_b,
+                             func.lower(InteractionModel.ingredient_b) == norm_a),
+                    )
                 )
-            )
-        ).scalars().all())
+            ).scalars().all()
 
         results += db.session.execute(
             db.select(InteractionAnsmModel).where(
@@ -561,14 +577,15 @@ class FacadeService:
             for sb in subs_b:
                 clean_sb = _norm(SUBSTANCE_ALIASES.get(_norm(sb), sb))
 
-                # A. Même substance des deux côtés -> risque de surdosage
-                if clean_sa == clean_sb and clean_sa != "n/a":
-                    key = ("overdose", clean_sa)
+                # A. Même substance active des deux côtés -> risque de surdosage
+                moiety_a, moiety_b = _active_moiety(sa), _active_moiety(sb)
+                if moiety_a == moiety_b and moiety_a != "n/a":
+                    key = ("overdose", moiety_a)
                     if key not in seen:
                         seen.add(key)
                         found.append({
                             "severity": "Critical",
-                            "description": f"Risque de surdosage : les deux traitements contiennent du {clean_sa.title()}.",
+                            "description": f"Risque de surdosage : les deux traitements contiennent du {moiety_a.title()}.",
                             "mechanism": None, "conduct": None, "ansm_codes": None,
                             "substance_a": clean_sa, "substance_b": clean_sb, "via": "surdosage",
                         })
@@ -577,7 +594,7 @@ class FacadeService:
                 terms_a = self.expand_substance_terms(sa)
                 terms_b = self.expand_substance_terms(sb)
 
-                # B. Recherche croisée substance/classe (curatée + thésaurus ANSM)
+                # B. Recherche croisée substance/classe (thésaurus ANSM, et table interne si activée)
                 for ta in terms_a:
                     for tb in terms_b:
                         via = None
