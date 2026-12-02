@@ -272,7 +272,7 @@ class ChatBotEngine:
 
         output += [
             "Sources : indiquées pour chaque interaction "
-            "(thésaurus ANSM de septembre 2023, dernière version publiée, ou base interne).",
+            "(thésaurus ANSM de septembre 2023, dernière version publiée).",
             "⚠️ IMPORTANT : avis médical requis avant délivrance. Le RCP du produit fait foi.",
         ]
         return "\n".join(output)
