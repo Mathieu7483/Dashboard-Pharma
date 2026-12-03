@@ -13,6 +13,8 @@
 
 ---
 
+**Pharmacy Dashboard** brings day-to-day pharmacy activity into one web application, with **Caducée**, a built-in assistant that answers typed questions about products, stock, sales, contacts, the calendar and drug interactions. Solo portfolio project, Holberton School.
+
 ## 📚 Table of Contents
 
 * [Project Description](#-project-description)
@@ -21,7 +23,7 @@
 * [Configuration](#-configuration)
 * [Technical Architecture](#-technical-architecture)
 * [Roles and Permissions](#-roles-and-permissions)
-* [PharmaChat Engine](#-pharmachat-engine)
+* [Caducée Assistant](#-caducée-assistant)
 * [Security](#-security)
 * [Legal Compliance](#-legal-compliance-and-data-protection)
 
@@ -34,7 +36,7 @@ Pharmacy-Dashboard is a responsive web application for managing pharmaceutical s
 * **Inventory**: stock tracking, low-stock alerts, and products linked to the French drug reference (ANSM / BDPM) through CIS and CIP13 codes.
 * **Sales**: sales recording and daily / monthly statistics.
 * **Directory and organisation**: clients, doctors, calendar, notes and support tickets.
-* **PharmaChat**: assistant for stock, price, sales and drug interaction queries.
+* **Caducée**: assistant for stock, price, sales, contact, calendar and drug interaction queries.
 
 ---
 
@@ -59,7 +61,7 @@ cd Dashboard-Pharma
 python3 -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 
-pip install -r requirements-dev.txt   # app dependencies + pytest and bandit
+pip install -r requirements.txt   # app dependencies, pytest and bandit
 ```
 
 ### 2. Configure (optional)
@@ -150,7 +152,15 @@ APP_ENV=testing python3 -m pytest tests
 
 * `tests/test_api_route.py`: API endpoint tests.
 * `tests/test_security_config.py`: security regression tests (configuration, registration, admin seeding).
-* `tests/test_chatbot.sh`: chatbot intent checks. It needs `bash`, `curl`, `jq`, a running server, and the hard-coded development account `Mathieu` / `Admin@1234`. On a **new, local development database**, set `ADMIN_USERNAME=Mathieu` and `ADMIN_PASSWORD=Admin@1234` before the first launch, then run `bash tests/test_chatbot.sh` in a second terminal. Never use this password anywhere else.
+* `tests/test_chatbot.sh`: end-to-end Caducée checks. It needs `bash`, `curl`, `jq`, a running server with demo data and the ANSM imports, and an existing account passed through the environment:
+
+```bash
+export CHATBOT_TEST_USER="your-username"
+export CHATBOT_TEST_PASSWORD="your-password"
+bash tests/test_chatbot.sh
+```
+
+> Known issue (December 2026): on a fresh install, 12 tests passed and 45 API tests stopped at the database isolation check.
 
 ---
 
@@ -304,7 +314,6 @@ dashboard-pharma/
 ├── docker-compose.yml
 ├── dockerfile
 ├── requirements.txt
-├── requirements-dev.txt
 ├── .dockerignore
 ├── .env.example
 ├── .gitignore
@@ -426,24 +435,57 @@ Access is based on a JWT and two roles: administrator and standard user. Checks 
 | Delete clients and doctors | ❌ | ✅ |
 | List, create or delete user accounts | ❌ | ✅ |
 | Manage the calendar | ❌ | ✅ |
-| Use PharmaChat | ✅ | ✅ |
+| Use Caducée | ✅ | ✅ |
 
 ---
 
-## 🤖 PharmaChat Engine
+## 🤖 Caducée Assistant
 
-The assistant (`core/chatbot/`) answers queries in French and has French and English keyword detection. Its replies are in French.
+Caducée (`core/chatbot/`) is available on the dashboard home page. It is a deterministic assistant built on rules, spaCy and RapidFuzz: it does not use a generative AI model. Replies are in French; questions are mainly in French, with some English keywords.
 
-* **Intent detection**: stock, price, alerts, sales, prescription information, interactions, contacts, tickets and calendar.
-* **Drug recognition**: `drug_lexicon.py` builds a lexicon from the inventory, ANSM specialities, substances and drug classes, with typo tolerance for longer words.
-* **Interaction checks**: a priority list plus the ANSM thesaurus, matched by substance and by class.
-* **Personalisation**: the logged-in user's ID is used for greetings and identity queries.
+### Example questions
 
-Stock alert thresholds are currently fixed: **10 units or fewer** in the analytics API, and **fewer than 20 units** in the chatbot (critical below 5).
+| Question | Answer |
+| --- | --- |
+| `Stock de Doliprane` | Quantity, price and prescription status |
+| `What is the price of Doliprane?` | Price, dosage and stock |
+| `Aspirine et Warfarine` | Interaction severity, mechanism, recommended action and source |
+| `aspirne et warfarin` | Same check, despite the typing mistakes |
+| `Doliprane et Dafalgan` | Overdose risk: both contain paracetamol |
+| `Ventes du jour` | Sales summary |
+| `Mon planning de demain` | Tomorrow's calendar events |
 
-> ⚠️ The interaction check is a decision aid. "No known interaction" does not guarantee safety: the pharmacist's judgement and an up-to-date official reference remain necessary.
+### How it works
 
-The ANSM data comes from local files in the repository. `utils/scheduler.py` defines a weekly re-import from these files, but the application does not currently start it, and it does not download new versions.
+1. **Input check**: messages over 500 characters or containing control characters are rejected.
+2. **Intent detection** (`NLUProcessor.py`): stock, price, alerts, sales, prescription information, interactions, contacts, tickets and calendar.
+3. **Drug recognition** (`drug_lexicon.py`): a lexicon built from the inventory, ANSM specialities, substances and drug classes, with typo tolerance for longer words.
+4. **Answer** (`ChatBot_engine.py`): data is read from the database. Interactions use a priority list and the ANSM thesaurus (September 2023), matched by substance and by class.
+
+Stock alert thresholds are fixed: **10 units or fewer** in the analytics API, and **fewer than 20 units** in Caducée (critical below 5).
+
+### Known limitations
+
+> ⚠️ Caducée is a decision aid for pharmacy staff, not a medical authority. Always check an up-to-date official reference.
+
+* An unrecognised drug name can produce "no referenced interaction". **This does not mean the combination is safe.**
+* Dosage and emergency questions are not handled: they may return stock or price information.
+* The displayed severity can be the highest level of a dose-dependent interaction: read the recommended action.
+* Contact searches show client phone, email and address to any logged-in user.
+* There is no conversation memory.
+
+### Planned improvements
+
+* Say clearly when a drug is not recognised and the check cannot be done.
+* Refuse dosage questions and direct emergencies to emergency services.
+* Stop logging message text.
+* Better understanding of full questions.
+
+---
+
+## 🔒 Chat Data
+
+Caducée does not save messages in the database. However, the server currently **prints each message and user ID to its console log**, which Docker may retain. Do not type patient information into the chat.
 
 ---
 
