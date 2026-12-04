@@ -14,6 +14,14 @@ from config import TestingConfig
 from database.data_manager import db
 from services.facade import FacadeService
 
+def _is_memory_db() -> bool:
+    """Vrai uniquement pour une base SQLite en mémoire. On inspecte l'URL (backend + nom de base)
+    et non sa représentation texte, qui change selon la version de SQLAlchemy
+    (ex: 'sqlite:///%3Amemory%3A')."""
+    url = db.engine.url
+    return url.get_backend_name() == "sqlite" and url.database in (None, "", ":memory:")
+
+
 class TestCompletePharmaAPI(unittest.TestCase):
 
     @classmethod
@@ -29,7 +37,7 @@ class TestCompletePharmaAPI(unittest.TestCase):
 
         # GARDE-FOU : ces tests suppriment des données (DELETE, drop_all).
         # On refuse de continuer si la base n'est pas une base en mémoire.
-        if ':memory:' not in str(db.engine.url):
+        if not _is_memory_db():
             url = str(db.engine.url)
             cls.ctx.pop()
             raise RuntimeError(f"Base non isolée ({url}) : tests arrêtés par sécurité.")
@@ -49,7 +57,7 @@ class TestCompletePharmaAPI(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         db.session.remove()
-        if ':memory:' in str(db.engine.url):      # jamais de drop_all sur une base fichier
+        if _is_memory_db():      # jamais de drop_all sur une base fichier
             db.drop_all()
         db.engine.dispose()
         cls.ctx.pop()
@@ -71,7 +79,7 @@ class TestCompletePharmaAPI(unittest.TestCase):
 
     def test_00_database_is_isolated(self):
         """Les tests ne tournent jamais sur la base de développement."""
-        self.assertIn(':memory:', str(db.engine.url))
+        self.assertTrue(_is_memory_db())
 
     # --- SECTION 1: USERS (8) ---
     def test_01_login(self):
