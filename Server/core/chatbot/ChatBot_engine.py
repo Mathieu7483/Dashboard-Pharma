@@ -231,7 +231,7 @@ class ChatBotEngine:
         if not conflicts:
             return (
                 "Aucune interaction référencée dans les bases disponibles "
-                "(thésaurus ANSM de septembre 2023 et base interne).\n\n"
+                "(thésaurus ANSM de septembre 2023).\n\n"
                 f"Produits analysés : {' + '.join(entity_list)}\n\n"
                 "⚠️ L'absence de ligne ne prouve pas l'absence de risque : "
                 "consultez le RCP (rubrique 4.5) ou un pharmacien."
