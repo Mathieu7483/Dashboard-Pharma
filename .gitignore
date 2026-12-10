@@ -123,3 +123,6 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+#ignorer reports de ML
+Server/ml/reports/

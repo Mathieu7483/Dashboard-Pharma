@@ -1,0 +1,126 @@
+{
+  "meta": {
+    "system": "rules",
+    "lexicon_from_db": true,
+    "lexicon_terms": 16499,
+    "split": "val",
+    "dataset_hash": "2d3be9437270"
+  },
+  "metrics": {
+    "n": 221,
+    "intent_accuracy": 0.6561085972850679,
+    "intent_macro_f1": 0.653929915492939,
+    "per_intent": {
+      "greeting": {
+        "precision": 0.8571428571428571,
+        "recall": 0.8571428571428571,
+        "f1": 0.8571428571428571,
+        "support": 7
+      },
+      "get_help": {
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6666666666666666,
+        "support": 6
+      },
+      "calendar": {
+        "precision": 1.0,
+        "recall": 0.9,
+        "f1": 0.9473684210526316,
+        "support": 10
+      },
+      "check_interaction": {
+        "precision": 0.8888888888888888,
+        "recall": 1.0,
+        "f1": 0.9411764705882353,
+        "support": 24
+      },
+      "get_stock_alerts": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 13
+      },
+      "get_sales_summary": {
+        "precision": 0.5555555555555556,
+        "recall": 0.7142857142857143,
+        "f1": 0.6250000000000001,
+        "support": 14
+      },
+      "get_prescription_info": {
+        "precision": 1.0,
+        "recall": 0.2727272727272727,
+        "f1": 0.42857142857142855,
+        "support": 11
+      },
+      "get_contact_info": {
+        "precision": 1.0,
+        "recall": 0.6923076923076923,
+        "f1": 0.8181818181818181,
+        "support": 13
+      },
+      "get_doctor": {
+        "precision": 0.6923076923076923,
+        "recall": 0.6,
+        "f1": 0.6428571428571429,
+        "support": 15
+      },
+      "get_client": {
+        "precision": 1.0,
+        "recall": 0.46153846153846156,
+        "f1": 0.631578947368421,
+        "support": 13
+      },
+      "check_stock": {
+        "precision": 0.4090909090909091,
+        "recall": 0.5625,
+        "f1": 0.47368421052631576,
+        "support": 16
+      },
+      "check_price": {
+        "precision": 0.6666666666666666,
+        "recall": 0.25,
+        "f1": 0.36363636363636365,
+        "support": 16
+      },
+      "search_ticket": {
+        "precision": 0.8823529411764706,
+        "recall": 1.0,
+        "f1": 0.9375,
+        "support": 15
+      },
+      "list_all": {
+        "precision": 0.5384615384615384,
+        "recall": 0.7777777777777778,
+        "f1": 0.6363636363636364,
+        "support": 9
+      },
+      "get_product": {
+        "precision": 0.32727272727272727,
+        "recall": 1.0,
+        "f1": 0.4931506849315069,
+        "support": 18
+      },
+      "out_of_scope": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 21
+      }
+    },
+    "entities_exact": {
+      "precision": 0.2924791086350975,
+      "recall": 0.9051724137931034,
+      "f1": 0.4421052631578948
+    },
+    "entities_relaxed": {
+      "precision": 0.3,
+      "recall": 0.9310344827586207,
+      "f1": 0.45378151260504207
+    },
+    "latency_ms": {
+      "median": 6.504074999952536,
+      "p95": 11.960876999978609
+    }
+  }
+}
