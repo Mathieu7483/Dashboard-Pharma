@@ -14,6 +14,7 @@ from models.interaction_ansm import InteractionAnsmModel
 from models.specialite import SpecialiteModel
 from models.composition import CompositionModel
 from models.cip import CipModel
+from models.classe_ansm import ClasseMembreModel
 from utils.seed_sales import seed_product_sales
 from utils.text_norm import normalize as _norm
 
@@ -36,6 +37,7 @@ def seed_all_initial_data():
     _seed_ansm_reference()
     _seed_csv_inventory(admin.id)
     _seed_medical_interactions()
+    _seed_ansm_classes()
     seed_product_sales()
 
     print("--- ✅ Seeding Process Completed ---\n")
@@ -396,3 +398,36 @@ def _seed_medical_interactions():
             print(f"❌ Erreur lors du seeding du Thésaurus ANSM: {e}")
     else:
         print("InteractionAnsm data already exists. Skipping...")
+
+
+def _seed_ansm_classes():
+    """
+    Importe utils/classes_ansm.csv (classes thérapeutiques du thésaurus ANSM -> substances
+    membres) dans la table classes_ansm.
+
+    Sans elle, le chatbot ne rattache pas une substance à sa classe (ex: warfarine ->
+    anticoagulants oraux) et rate les interactions de classe, SANS afficher d'erreur.
+    Ignoré si la table contient déjà des données ; fichier généré par utils/parse_ansm_classes.py.
+    """
+    if ClasseMembreModel.query.first():
+        print("ANSM classes data already exists. Skipping...")
+        return
+
+    csv_path = os.path.join(os.path.dirname(__file__), 'classes_ansm.csv')
+    if not os.path.exists(csv_path):
+        print(f"⚠️ Fichier introuvable pour les classes ANSM : {csv_path}")
+        return
+
+    try:
+        with open(csv_path, mode='r', encoding='utf-8', newline='') as f:
+            pairs = {
+                (row['classe_norm'].strip(), row['membre_norm'].strip())
+                for row in csv.DictReader(f)
+                if row.get('classe_norm') and row.get('membre_norm')
+            }
+        db.session.add_all(ClasseMembreModel(classe_norm=c, membre_norm=m) for c, m in sorted(pairs))
+        db.session.commit()
+        print(f"✅ Success: {len(pairs)} liens classe/membre ANSM seedés.")
+    except Exception as e:
+        db.session.rollback()
+        print(f"❌ Erreur lors du seeding des classes ANSM: {e}")

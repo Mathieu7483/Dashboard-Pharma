@@ -7,13 +7,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # System dependencies (compilation of some wheels) - curl is used by the healthcheck
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# apt-get upgrade: applies the Debian security fixes published since the base image was built
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
+    && pip install --no-cache-dir --default-timeout=120 --retries 8 -r requirements.txt
 
 COPY . .
 
@@ -28,6 +30,7 @@ WORKDIR /app/Server
 EXPOSE 5000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+
     CMD curl -fsS http://127.0.0.1:5000/docs > /dev/null || exit 1
 
 # --preload: the app (and db.create_all) is initialised once, before the workers fork.

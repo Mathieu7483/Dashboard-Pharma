@@ -295,6 +295,9 @@ class NLUProcessor:
         # 💊 Reconnaissance par lexique : au moins 2 médicaments/substances/classes cités
         # dans la phrase, sans autre intent explicite -> vérification d'interaction.
         # Indépendant de la formulation ("Quelle est la dangerosité entre A et B", "A, B et C"...).
+        if self.lexicon is None and not getattr(self, "_lexicon_tried", False):
+            self._lexicon_tried = True
+            self.load_lexicon_from_db()
         mentions = self.lexicon.find(text) if self.lexicon else []
         if len(mentions) >= 2 and not self._has_competing_intent(text_lower):
             return {
@@ -348,7 +351,11 @@ class NLUProcessor:
         entities = self._extract_entities(doc, text)
         intent, conf = self._detect_intent(doc, entities, text, lang)
 
-        if intent != "check_interaction" and self._has_explicit_interaction_markers(text_lower, entities):
+        # Un intent métier explicite (prix, stock, ordonnance...) n'est pas écrasé par la règle
+        # "deux produits reliés par 'et'" : "stock de A et B" reste une question de stock.
+        if (intent != "check_interaction"
+                and not self._has_competing_intent(text_lower)
+                and self._has_explicit_interaction_markers(text_lower, entities)):
             intent = "check_interaction"
             conf = 0.95
 
